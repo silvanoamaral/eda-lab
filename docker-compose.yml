@@ -1,0 +1,23 @@
+version: '3.8'
+
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: eda-rabbitmq
+    ports:
+      - "5672:5672" # Porta AMQP (onde os microsserviços se conectam)
+      - "15672:15672" # Porta da UI de gerenciamento
+    environment:
+      RABBITMQ_DEFAULT_USER: architect
+      RABBITMQ_DEFAULT_PASS: edasecret
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - eda-network
+
+volumes:
+  rabbitmq_data:
+
+networks:
+  eda-network:
+    driver: bridge
