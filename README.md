@@ -1,103 +1,85 @@
-# 🛒 Laboratório EDA: E-commerce Order Flow
+# 🛒 Laboratório EDA: E-commerce Order Flow (v2)
 
-Este repositório contém uma Prova de Conceito (PoC) de uma Arquitetura Orientada a Eventos (EDA - Event-Driven Architecture) utilizando o padrão de **Coreografia**. O objetivo é demonstrar o desacoplamento entre microsserviços utilizando **RabbitMQ** como Message Broker e o padrão **Topic Exchange** para roteamento de eventos.
+Este repositório apresenta uma prova de conceito (PoC) de uma **Arquitetura Orientada a Eventos (EDA)** robusta. Esta versão evolui o laboratório anterior implementando padrões essenciais de sistemas distribuídos: **Transactional Outbox**, **Correlation ID** e **Dead Letter Queues (DLQ)**.
 
 ## 🏗️ Arquitetura e E2E Dataflow
 
-A arquitetura abandona chamadas síncronas (REST/gRPC). Os serviços se comunicam exclusivamente através da emissão e reação a eventos de domínio (Domain Events).
+A arquitetura utiliza o padrão de **Coreografia**, onde os serviços reagem a eventos sem acoplamento direto.
 
-### Diagrama de Fluxo de Dados (Mermaid)
+### Diagrama de Fluxo (Dataflow E2E)
 
 ```mermaid
 flowchart TD
-    %% Atores e Gatilhos
-    Client([Client / API Gateway]) -->|REST: POST /orders| OS[Order Service]
+    Client([Client]) -->|REST| OS[Order Service]
 
-    %% Message Broker / Exchange
-    subgraph RabbitMQ [RabbitMQ Broker]
-        EX((Topic Exchange:\n'ecommerce_events'))
-        
-        %% Filas
-        Q_INV[(Queue:\n'inventory_queue')]
-        Q_NOT[(Queue:\n'notifications_queue')]
+    subgraph OS [Order Service]
+        DB[(Local DB
+Orders + Outbox)]
+        Worker[Outbox Worker]
     end
 
-    %% Bindings / Roteamento
-    EX -- "Binding: 'order.created'" --> Q_INV
-    EX -- "Binding: '#'" --> Q_NOT
+    subgraph RabbitMQ [RabbitMQ]
+        EX((Topic Exchange))
+        Q_INV[(Queue: inventory)]
+        DLQ[(Queue: dlq_inventory)]
+    end
 
-    %% Fluxo do Order Service
-    OS -->|Publish:\n'order.created'| EX
-
-    %% Fluxo do Inventory Service
-    Q_INV -->|Consume| IS[Inventory Service]
-    IS -->|Publish:\n'inventory.reserved'| EX
-    IS -->|Publish:\n'inventory.failed'| EX
-
-    %% Fluxo do Notification Service
-    Q_NOT -->|Consume| NS[Notification Service]
+    OS -->|Commit| DB
+    DB -->|Read| Worker
+    Worker -->|Publish + CorrID| EX
+    EX -->|Binding| Q_INV
+    Q_INV -->|NACK| DLQ
 ```
 
-### Componentes do Fluxo (Dataflow E2E)
-
-1. **Order Service (Producer):** Atua como o gatilho inicial. Ao receber a intenção de compra, cria o registro lógico e publica o evento `order.created` no *Topic Exchange*. Não possui conhecimento de quem processará o pedido.
-2. **RabbitMQ Topic Exchange (`ecommerce_events`):** Recebe as mensagens e avalia as *Routing Keys*. Ele clona e roteia as mensagens para as filas correspondentes com base nos *Bindings* estabelecidos.
-3. **Inventory Service (Consumer/Producer):** 
-   - Consome da fila `inventory_queue`, que está vinculada (*bind*) apenas à chave `order.created`.
-   - Aplica a regra de negócio (validação de quantidade).
-   - Publica novos eventos de resposta (`inventory.reserved` ou `inventory.failed`) de volta no *Exchange*.
-4. **Notification Service (Passive Consumer):**
-   - Consome da fila `notifications_queue`, que utiliza o curinga (*wildcard*) `#` (escuta absolutamente tudo que passa no *Exchange*).
-   - É responsável por enviar e-mails de confirmação ou recusa sem interferir no fluxo principal de transação.
+### Componentes de Confiabilidade
+1. **Transactional Outbox:** O `Order Service` salva o pedido e o evento no banco local na mesma transação. Um *worker* em segundo plano garante a entrega do evento ao broker, evitando perda de mensagens (*At-Least-Once*).
+2. **Correlation ID:** Identificador único injetado nos *headers* AMQP de toda mensagem, permitindo rastrear o ciclo de vida da transação em logs distribuídos.
+3. **Dead Letter Queue (DLQ):** Caso o `Inventory Service` falhe criticamente (ex: erro de infraestrutura), a mensagem é enviada automaticamente para uma fila de "mensagens mortas" (`dlq_inventory`) para análise, evitando perda de dados.
 
 ---
 
 ## 🚀 Guia de Execução Local
 
 ### Pré-requisitos
-- [Docker](https://www.docker.com/) e Docker Compose instalados.
-- [Node.js](https://nodejs.org/) (v16+ recomendado).
+- Docker e Docker Compose instalados.
+- Node.js (v16+).
 
-### Passo 1: Subir a Infraestrutura (Broker)
-Inicie o container do RabbitMQ. Isso fará o bind das portas `5672` (AMQP) e `15672` (Management UI).
+### Passo 1: Subir a Infraestrutura
+Inicie o container do RabbitMQ:
 ```bash
 docker-compose up -d
 ```
-> Acesse o painel administrativo em `http://localhost:15672` (Usuário: `architect` / Senha: `edasecret`).
+> Acesse a interface administrativa em `http://localhost:15672` (User: `architect` / Pass: `edasecret`).
 
-### Passo 2: Instalar Dependências
-Na raiz do projeto, onde os scripts Node.js estão localizados, instale a biblioteca do AMQP:
+### Passo 2: Preparação
+Instale as dependências necessárias nos diretórios dos scripts:
 ```bash
 npm install amqplib
 ```
 
-### Passo 3: Inicializar os Consumidores (Workers)
-Para visualizar a coreografia em tempo real, você precisará de instâncias separadas no terminal.
+### Passo 3: Inicializar os Serviços
+Você precisará de dois terminais abertos:
 
-Abra o **Terminal 1** e inicie o serviço de Notificações (Auditoria geral):
-```bash
-node notification-service.js
-```
+1. **Terminal 1 (Estoque):**
+   ```bash
+   node inventory-service.js
+   ```
 
-Abra o **Terminal 2** e inicie o serviço de Estoque (Regra de negócio):
-```bash
-node inventory-service.js
-```
-
-### Passo 4: Disparar o Fluxo de Eventos (E2E)
-Abra o **Terminal 3** e simule a criação de um pedido executando o produtor:
-```bash
-node order-service.js
-```
+2. **Terminal 2 (Pedido - Produtor):**
+   ```bash
+   node order-service.js
+   ```
 
 ---
 
 ## 🧪 Cenários de Teste
 
-O `Inventory Service` possui uma regra de negócio simulada: compras com quantidade `<= 5` são aprovadas, enquanto `> 5` são rejeitadas.
+O `order-service.js` dispara 3 cenários automaticamente ao ser executado:
 
-Para testar o fluxo de compensação (falha):
-1. Edite o arquivo `order-service.js`.
-2. Altere a chamada da função na última linha para uma quantidade maior que 5: `createOrder(id, 10);`.
-3. Execute `node order-service.js` novamente no Terminal 3.
-4. Observe nos logs do `notification-service.js` (Terminal 1) que a coreografia assumirá a rota de falha, emitindo o evento `inventory.failed`.
+1. **Pedido 101 (Sucesso):** Quantidade <= 5. Processamento normal, evento de reserva publicado.
+2. **Pedido 102 (Falha de Negócio):** Quantidade > 5. O serviço processa a falha, envia evento de erro e confirma (`ACK`) a mensagem como processada.
+3. **Pedido 999 (Falha de Infra):** Simula queda de banco de dados. O serviço dispara `NACK` (sem requeue), movendo a mensagem automaticamente para a **DLQ**.
+
+### Observações para Validação
+*   **Correlation ID:** Verifique no console que o ID gerado na API inicial é o mesmo exibido nos logs dos consumidores.
+*   **Persistência na DLQ:** Após a execução, acesse o painel do RabbitMQ em `http://localhost:15672/#/queues`. Verifique a fila `dlq_inventory`. Você verá uma mensagem contendo o pedido `999`. Isso prova que a mensagem não foi perdida, mesmo diante de uma falha de infraestrutura.
