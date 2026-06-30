@@ -12,6 +12,8 @@
   "description": "",
   "dependencies": {
     "amqplib": "^2.0.1",
-    "crypto": "^1.0.1"
+    "cors": "^2.8.6",
+    "crypto": "^1.0.1",
+    "express": "^5.2.1"
   }
 }
