@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+  <meta charset="UTF-8">
+  <title>E-commerce Checkout</title>
+  <style>
+    body {
+      font-family: Arial;
+      padding: 20px;
+      background: #f4f4f9;
+    }
+
+    .card {
+      background: white;
+      padding: 20px;
+      border-radius: 8px;
+      max-width: 400px;
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+    }
+
+    .log {
+      margin-top: 15px;
+      font-family: monospace;
+      background: #222;
+      color: #0f0;
+      padding: 10px;
+      border-radius: 4px;
+    }
+
+    button {
+      padding: 10px 15px;
+      background: #007bff;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="card">
+    <h2>Checkout SPA</h2>
+    <input type="number" id="qtd" placeholder="Quantidade (Ímpar=Aprova, Par=Recusa)" value="3">
+    <button onclick="fazerCheckout()">Finalizar Compra</button>
+
+    <div id="status" style="margin-top: 15px; font-weight: bold;">Status: Aguardando...</div>
+    <div class="log" id="terminal"></div>
+  </div>
+
+  <script>
+    async function fazerCheckout() {
+      const qtd = document.getElementById('qtd').value;
+      const log = document.getElementById('terminal');
+      const status = document.getElementById('status');
+
+      log.innerHTML = "Iniciando checkout...\n";
+      status.innerText = "Status: Processando no Backend...";
+
+      // 1. Faz a chamada HTTP assíncrona
+      const res = await fetch('http://localhost:3005/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: Math.floor(Math.random() * 1000), quantity: qtd })
+      });
+      const data = await res.json();
+
+      // 2. Conecta no Stream (SSE) usando o Correlation ID
+      const eventSource = new EventSource(`http://localhost:3005/stream/${data.correlationId}`);
+
+      eventSource.onmessage = (event) => {
+        const sseData = JSON.parse(event.data);
+        log.innerHTML += `-> ${sseData.topic}\n`;
+
+        // Atualiza a UI baseada nos tópicos do RabbitMQ
+        if (sseData.topic === 'payment.approved') {
+          status.innerText = "Status: 🎉 Pedido Aprovado e Pago!";
+          status.style.color = "green";
+          eventSource.close();
+        } else if (sseData.topic === 'payment.failed' || sseData.topic === 'inventory.failed') {
+          status.innerText = "Status: ❌ Pedido Cancelado (Falha)";
+          status.style.color = "red";
+          eventSource.close();
+        }
+      };
+    }
+  </script>
+</body>
+
+</html>
