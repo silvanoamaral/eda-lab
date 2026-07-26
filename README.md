@@ -12,6 +12,8 @@ Este repositório contém a versão final e mais avançada de uma **Arquitetura 
 
 ## 📊 Arquitetura e Fluxo de Dados (E2E Dataflow)
 
+![alt text](image.png)
+
 ```mermaid
 flowchart TD
     %% Atores e Gatilhos
