@@ -3,7 +3,13 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start:gateway": "node api-gateway.js",
+    "start:inventory": "node inventory-service.js",
+    "start:payment": "node payment-service.js",
+    "start:notification": "node notification-service.js",
+    "replay:dlq": "node replay-dlq.js",
+    "smoke:dlq": "node smoke-dlq.js",
+    "test": "node smoke-dlq.js"
   },
   "keywords": [],
   "author": "",
